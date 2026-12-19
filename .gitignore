@@ -6,6 +6,7 @@
 c65-*.dat
 c65/c65
 c65/c65.exe
-#**/*-listing.txt
+**/*-listing.txt
 **/*-labelmap.txt
 **/*.bin
+platform/pce/bridge/tmp/*

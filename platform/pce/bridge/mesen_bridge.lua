@@ -2,15 +2,23 @@
 local TERM_IN   = 0x3FFD
 local TERM_OUT  = 0x3FFE
 local TERM_STAT = 0x3FFF
-local INPUT_FILE = "/tmp/forth_in.txt"
+
+local BRIDGE_DIR = os.getenv("MESEN_BRIDGE_DIR")
+if not BRIDGE_DIR or BRIDGE_DIR == "" then
+    BRIDGE_DIR = os.getenv("PWD") 
+end
+
+local INPUT_FILE  = BRIDGE_DIR .. "/tmp/forth_in.txt"
+local OUTPUT_FILE = BRIDGE_DIR .. "/tmp/forth_out"
 
 local inputBuffer = ""
+
 
 -- 1. OUTPUT: PCE -> Linux /tmp/forth_out
 local function onWriteStat(address, value)
     if (value & 0x01) ~= 0 then
         local charCode = emu.read(TERM_OUT, emu.memType.pceDebug)
-        local f = io.open("/tmp/forth_out", "a")
+        local f = io.open(OUTPUT_FILE, "a")
         if f then
             f:write(string.char(charCode))
             f:close()
@@ -55,14 +63,24 @@ local function pollInputFile()
             local clear = io.open(INPUT_FILE, "w")
             if clear then clear:close() end
             
+            if content:find("\18", 1, true) then
+                inputBuffer = ""
+                emu.reset()
+                return
+            end
             -- Add to buffer (convert to Forth CR)
             inputBuffer = inputBuffer .. content:gsub("\n", "\r")
         end
     end
 end
 
+local function onEndFrame()
+    pollInputFile()
+end
+
 -- Callbacks
+emu.addEventCallback(onEndFrame, emu.eventType.endFrame)
 emu.addMemoryCallback(onWriteStat, emu.callbackType.write, TERM_STAT)
 emu.addMemoryCallback(onReadStat, emu.callbackType.read, TERM_STAT)
 emu.addMemoryCallback(onReadData, emu.callbackType.read, TERM_IN)
-emu.addEventCallback(pollInputFile, emu.eventType.endFrame)
+-- emu.addEventCallback(pollInputFile, emu.eventType.endFrame)

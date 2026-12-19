@@ -69,16 +69,36 @@ def main():
 
     print(f"--- Patching zero-page offsets using prefix '{args.prefix}' ---")
     
+    esc_prefix = re.escape(args.prefix)
     # REGEX 1: Standard indexing (captures any preceding text, whitespace, or commas cleanly)
     # Group 1: Leading context boundary (\s+ or ,)
     # Group 2: Integer or Hex value (e.g., 0 or $ff)
     # Group 3: Indexing Register (x or X)
-    regex_std = re.compile(r'(\s+|,)(?<!zpage\+)(?<!\+)(\d+|\$[0-9a-fA-F]+),([xX])\b')
+    #regex_std = re.compile(r'(\s+|,)(?<!zpage\+)(?<!\+)(\d+|\$[0-9a-fA-F]+),([xX])\b')
+    regex_std = re.compile(rf'(\s+|,)(?<!{esc_prefix})(?<!\+)(\$[0-9a-fA-F]+|\d+),([xXyY])\b')
     
     # REGEX 2: Indirect indexing layouts (e.g., "(0,x)" through "(15,x)")
     # Group 1: Integer offset
     # Group 2: Indexing Register (x or X)
-    regex_ind = re.compile(r'(?<!zpage\+)(?<!\+)\((\d+),([xX])\)')
+    #regex_ind = re.compile(r'(?<!zpage\+)(?<!\+)\((\d+),([xX])\)')
+    regex_ind = re.compile(rf'(?<!{esc_prefix})(?<!\+)\((\$[0-9a-fA-F]+|\d+),\s*([xX])\)')
+
+    def parse_zp_val(token: str) -> int:
+        return int(token[1:], 16) if token.startswith("$") else int(token, 10)
+
+    def repl_std(m: re.Match) -> str:
+        prefix, num_str, reg = m.group(1), m.group(2), m.group(3)
+        val = parse_zp_val(num_str)
+        if 0 <= val <= 0xFF:
+            return f"{prefix}{args.prefix}{num_str},{reg}"
+        return m.group(0)
+
+    def repl_ind(m: re.Match) -> str:
+        num_str, reg = m.group(1), m.group(2)
+        val = parse_zp_val(num_str)
+        if 0 <= val <= 0xFF:
+            return f"({args.prefix}{num_str},{reg})"
+        return m.group(0)
 
     # Build target file inventory
     words_dir = os.path.join(build_dir, "words")
@@ -102,9 +122,11 @@ def main():
             # Mutate active instructions exclusively
             if code_part.strip():
                 # \1 keeps the exact leading whitespace/separator, avoiding accidental spaces
-                code_part = regex_std.sub(r'\1' + f"{args.prefix}\\2,\\3", code_part)
-                code_part = regex_ind.sub(f"({args.prefix}\\1,\\2)", code_part)
-                
+                #code_part = regex_std.sub(r'\1' + f"{args.prefix}\\2,\\3", code_part)
+                #code_part = regex_ind.sub(f"({args.prefix}\\1,\\2)", code_part)
+                code_part = regex_std.sub(repl_std, code_part)
+                code_part = regex_ind.sub(repl_ind, code_part)
+
                 # Intercept and fix the unique 65C02 multi-pass indirect vector jump in core.asm
                 if 'jmp ($fffe,x)' in code_part:
                     code_part = code_part.replace('jmp ($fffe,x)', f'; jmp ($fffe,x)\n\tjmp (({args.prefix}$fffe) & $ffff, x)')
